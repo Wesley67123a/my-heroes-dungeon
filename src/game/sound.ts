@@ -30,8 +30,11 @@ class SoundEngine {
     osc.stop(ctx.currentTime + duration);
   }
 
-  shoot() { this.playTone(620, 260, 0.07, 'square', 0.05); }
-  hit() { this.playTone(180, 70, 0.09, 'sawtooth', 0.07); }
+  shoot() { this.playTone(620, 260, 0.06, 'square', 0.045); }
+  hit() { this.playTone(180, 70, 0.08, 'sawtooth', 0.065); }
+  crit() { this.playTone(880, 420, 0.09, 'triangle', 0.075); }
+  graze() { this.playTone(1350, 1800, 0.035, 'sine', 0.035); }
+  laser() { this.playTone(320, 95, 0.28, 'sawtooth', 0.09); }
   dash() { this.playTone(320, 740, 0.12, 'triangle', 0.08); }
   skill() { this.playTone(440, 880, 0.22, 'sawtooth', 0.09); }
   coin() { this.playTone(980, 1480, 0.1, 'sine', 0.07); }

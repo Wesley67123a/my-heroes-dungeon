@@ -1,127 +1,248 @@
 import Phaser from 'phaser';
+import { ROOM_W, ROOM_H, MAX_ROOMS, EnemyData, PlayerStats } from './types';
 import { generateAllTextures } from './textures';
 import { sfx } from './sound';
+import { VfxManager } from './vfx';
+import { BulletSystem } from './systems/BulletSystem';
+import { EnemySystem } from './systems/EnemySystem';
+import { HudAndControls } from './ui/HudAndControls';
 
-interface EnemyData {
-  hp: number;
-  maxHp: number;
-  speed: number;
-  type: 'slime' | 'goblin' | 'mage' | 'boss';
-  fireTimer: number;
-  phase?: number;
-  bossAngle?: number;
-}
+import weaponBowUrl from '../assets/weapon_bow.png';
+import weaponBowOverdriveUrl from '../assets/weapon_bow_overdrive.png';
+import skillScatterUrl from '../assets/skill_scatter.png';
+import skillStarburstUrl from '../assets/skill_starburst.png';
+import skillBerserkUrl from '../assets/skill_berserk.png';
+import skillDashUrl from '../assets/skill_dash.png';
 
 export class DungeonScene extends Phaser.Scene {
   private player!: Phaser.Physics.Arcade.Sprite;
+  private playerShadow!: Phaser.GameObjects.Image;
+  private weaponSprite!: Phaser.GameObjects.Image;
+  private hitboxDot!: Phaser.GameObjects.Arc;
+  private auraGfx!: Phaser.GameObjects.Graphics;
+  private bossFloorGfx!: Phaser.GameObjects.Graphics;
+
   private walls!: Phaser.Physics.Arcade.StaticGroup;
-  private enemies!: Phaser.Physics.Arcade.Group;
-  private playerBullets!: Phaser.Physics.Arcade.Group;
-  private enemyBullets!: Phaser.Physics.Arcade.Group;
   private pickups!: Phaser.Physics.Arcade.Group;
   private portal?: Phaser.Physics.Arcade.Sprite;
+  private portalGlow?: Phaser.GameObjects.Image;
   private chest?: Phaser.Physics.Arcade.Sprite;
 
-  // Player stats
-  private hp = 100;
-  private maxHp = 100;
-  private level = 1;
-  private xp = 0;
-  private xpToNext = 50;
-  private atk = 18;
-  private coins = 0;
-  private speed = 210;
+  private vfx!: VfxManager;
+  private bulletSys!: BulletSystem;
+  private enemySys!: EnemySystem;
+  private hud!: HudAndControls;
+
+  private torches: { sprite: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; baseScale: number }[] = [];
+  private animTimer = 0;
+  private animFrame = 0;
+  private afterimageTimer = 0;
+  private auraBurstTimer = 0;
+  private portalParticleTimer = 0;
+  private weaponRecoil = 0;
+  private wasOverdrive = false;
+
+  private stats!: PlayerStats;
   private isInvuln = false;
   private isDashing = false;
   private overdriveUntil = 0;
-
-  // Room state
   private roomIndex = 1;
-  private readonly maxRooms = 5;
   private roomCleared = false;
   private gameOver = false;
 
-  // Cooldowns (ms)
   private lastFire = 0;
   private dashCd = 0;
   private skill1Cd = 0;
   private skill2Cd = 0;
   private skill3Cd = 0;
 
-  // Input state
-  private joyVec = new Phaser.Math.Vector2(0, 0);
-  private joyPointerId: number | null = null;
-  private joyOrigin = new Phaser.Math.Vector2(0, 0);
   private isAttackHeld = false;
   private cursors?: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys?: Record<string, Phaser.Input.Keyboard.Key>;
-
-  // UI elements
-  private hudHpBar!: Phaser.GameObjects.Graphics;
-  private hudXpBar!: Phaser.GameObjects.Graphics;
-  private hudText!: Phaser.GameObjects.Text;
-  private bossBarBg!: Phaser.GameObjects.Graphics;
-  private bossBarFill!: Phaser.GameObjects.Graphics;
-  private bossNameText!: Phaser.GameObjects.Text;
-  private joyBase!: Phaser.GameObjects.Arc;
-  private joyThumb!: Phaser.GameObjects.Arc;
-  private cdTexts: Record<string, Phaser.GameObjects.Text> = {};
-
-  private readonly roomW = 800;
-  private readonly roomH = 540;
 
   constructor() {
     super('DungeonScene');
   }
 
+  preload() {
+    if (!this.textures.exists('weapon_bow')) this.load.image('weapon_bow', weaponBowUrl);
+    if (!this.textures.exists('weapon_bow_overdrive')) this.load.image('weapon_bow_overdrive', weaponBowOverdriveUrl);
+    if (!this.textures.exists('skill_scatter')) this.load.image('skill_scatter', skillScatterUrl);
+    if (!this.textures.exists('skill_starburst')) this.load.image('skill_starburst', skillStarburstUrl);
+    if (!this.textures.exists('skill_berserk')) this.load.image('skill_berserk', skillBerserkUrl);
+    if (!this.textures.exists('skill_dash')) this.load.image('skill_dash', skillDashUrl);
+  }
+
   create() {
+    this.stats = {
+      hp: 100,
+      maxHp: 100,
+      level: 1,
+      xp: 0,
+      xpToNext: 50,
+      atk: 18,
+      coins: 0,
+      grazeCount: 0,
+      speed: 215,
+    };
+    this.isInvuln = false;
+    this.isDashing = false;
+    this.overdriveUntil = 0;
+    this.wasOverdrive = false;
+    this.weaponRecoil = 0;
+    this.roomIndex = 1;
+    this.roomCleared = false;
+    this.gameOver = false;
+    this.dashCd = 0;
+    this.skill1Cd = 0;
+    this.skill2Cd = 0;
+    this.skill3Cd = 0;
+    this.torches = [];
+
     generateAllTextures(this);
 
-    this.physics.world.setBounds(0, 0, this.roomW, this.roomH);
-    this.cameras.main.setBackgroundColor('#12101c');
+    this.physics.world.setBounds(0, 0, ROOM_W, ROOM_H);
+    this.cameras.main.setBackgroundColor('#0d0b14');
 
     this.buildRoomFloorAndWalls();
+    this.add.image(ROOM_W / 2, ROOM_H / 2, 'vignette_overlay').setDepth(80).setScrollFactor(0);
+    this.bossFloorGfx = this.add.graphics().setDepth(1).setVisible(false);
 
-    this.playerBullets = this.physics.add.group({ maxSize: 120 });
-    this.enemyBullets = this.physics.add.group({ maxSize: 240 });
-    this.enemies = this.physics.add.group();
+    this.vfx = new VfxManager(this);
+
+    this.bulletSys = new BulletSystem(this, this.vfx, {
+      onGraze: () => {
+        this.stats.grazeCount++;
+        sfx.graze();
+        this.skill1Cd = Math.max(0, this.skill1Cd - 120);
+        this.skill2Cd = Math.max(0, this.skill2Cd - 120);
+        this.skill3Cd = Math.max(0, this.skill3Cd - 120);
+      },
+      onLaserHitPlayer: (dmg) => {
+        if (!this.isInvuln && !this.gameOver) this.damagePlayer(dmg);
+      },
+      isGameOver: () => this.gameOver,
+    });
+
+    this.enemySys = new EnemySystem(this, this.vfx, this.bulletSys);
     this.pickups = this.physics.add.group();
+    this.auraGfx = this.add.graphics().setDepth(5).setBlendMode(Phaser.BlendModes.ADD);
 
-    this.player = this.physics.add.sprite(this.roomW / 2, this.roomH - 90, 'hero');
-    this.player.setCollideWorldBounds(true);
-    this.player.setDepth(10);
-    this.player.setSize(24, 24);
+    this.playerShadow = this.add.image(ROOM_W / 2, ROOM_H - 74, 'shadow_oval').setDepth(4).setScale(1.1);
+    this.player = this.physics.add.sprite(ROOM_W / 2, ROOM_H - 90, 'hero_0');
+    this.player.setCollideWorldBounds(true).setDepth(10).setSize(12, 12).setOffset(15, 16);
 
-    this.physics.add.collider(this.player, this.walls);
-    this.physics.add.collider(this.enemies, this.walls);
-    this.physics.add.collider(this.playerBullets, this.walls, (b) => b.destroy());
-    this.physics.add.collider(this.enemyBullets, this.walls, (b) => b.destroy());
+    // Equipped high-res pixel weapon sprite orbiting the hero
+    this.weaponSprite = this.add
+      .image(this.player.x + 14, this.player.y, 'weapon_bow')
+      .setDepth(11)
+      .setDisplaySize(32, 32);
 
-    this.physics.add.overlap(this.playerBullets, this.enemies, this.onPlayerBulletHitEnemy, undefined, this);
-    this.physics.add.overlap(this.player, this.enemyBullets, this.onEnemyBulletHitPlayer, undefined, this);
-    this.physics.add.overlap(this.player, this.enemies, this.onPlayerTouchEnemy, undefined, this);
-    this.physics.add.overlap(this.player, this.pickups, this.onPickup, undefined, this);
+    this.hitboxDot = this.add.circle(this.player.x, this.player.y, 3, 0x38bdf8, 0.75).setDepth(12);
+    this.hitboxDot.setStrokeStyle(1, 0xffffff, 0.9);
 
+    this.setupCollisions();
     this.setupKeyboard();
-    this.createHUDAndTouchControls();
+
+    this.hud = new HudAndControls(this, {
+      onAttackChange: (held) => { this.isAttackHeld = held; },
+      onDash: () => this.triggerDash(),
+      onSkill1: () => this.triggerSkill1(),
+      onSkill2: () => this.triggerSkill2(),
+      onSkill3: () => this.triggerSkill3(),
+      onRestart: () => this.scene.restart(),
+    });
+
     this.startRoom(1);
   }
 
   private buildRoomFloorAndWalls() {
-    for (let x = 0; x < this.roomW; x += 32) {
-      for (let y = 0; y < this.roomH; y += 32) {
-        this.add.image(x + 16, y + 16, 'floor_tile').setDepth(0);
+    for (let x = 0; x < ROOM_W; x += 32) {
+      for (let y = 0; y < ROOM_H; y += 32) {
+        const variant = ((x * 7 + y * 13) >> 5) & 3;
+        const tileKey = Math.random() < 0.35 ? `floor_tile_${variant}` : 'floor_tile_0';
+        this.add.image(x + 16, y + 16, tileKey).setDepth(0);
       }
     }
+
+    const shadowGfx = this.add.graphics().setDepth(1);
+    shadowGfx.fillStyle(0x000000, 0.35);
+    shadowGfx.fillRect(32, 32, ROOM_W - 64, 12);
+    shadowGfx.fillRect(32, 32, 10, ROOM_H - 64);
+
     this.walls = this.physics.add.staticGroup();
-    for (let x = 0; x < this.roomW; x += 32) {
+    for (let x = 0; x < ROOM_W; x += 32) {
       this.walls.create(x + 16, 16, 'wall_tile').setDepth(2).refreshBody();
-      this.walls.create(x + 16, this.roomH - 16, 'wall_tile').setDepth(2).refreshBody();
+      this.walls.create(x + 16, ROOM_H - 16, 'wall_tile').setDepth(2).refreshBody();
     }
-    for (let y = 32; y < this.roomH - 32; y += 32) {
+    for (let y = 32; y < ROOM_H - 32; y += 32) {
       this.walls.create(16, y + 16, 'wall_tile').setDepth(2).refreshBody();
-      this.walls.create(this.roomW - 16, y + 16, 'wall_tile').setDepth(2).refreshBody();
+      this.walls.create(ROOM_W - 16, y + 16, 'wall_tile').setDepth(2).refreshBody();
     }
+
+    const torchPositions = [
+      { x: 160, y: 24 },
+      { x: 400, y: 24 },
+      { x: 640, y: 24 },
+      { x: 24, y: 180 },
+      { x: 24, y: 360 },
+      { x: ROOM_W - 24, y: 180 },
+      { x: ROOM_W - 24, y: 360 },
+    ];
+    for (const pos of torchPositions) {
+      const sprite = this.add.image(pos.x, pos.y, 'torch_0').setDepth(3);
+      const glow = this.add
+        .image(pos.x, pos.y + 4, 'glow_soft')
+        .setDepth(14)
+        .setTint(0xf59e0b)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0.32)
+        .setScale(2.1);
+      this.torches.push({ sprite, glow, baseScale: 2.1 });
+    }
+  }
+
+  private drawBossSummoningCircle() {
+    this.bossFloorGfx.clear();
+    const cx = ROOM_W / 2;
+    const cy = ROOM_H / 2 - 20;
+    this.bossFloorGfx.lineStyle(2, 0x991b1b, 0.45);
+    this.bossFloorGfx.strokeCircle(cx, cy, 125);
+    this.bossFloorGfx.lineStyle(1.5, 0xdc2626, 0.35);
+    this.bossFloorGfx.strokeCircle(cx, cy, 98);
+    for (let i = 0; i < 6; i++) {
+      const a1 = (Math.PI * 2 * i) / 6;
+      const a2 = a1 + (Math.PI * 2) / 3;
+      this.bossFloorGfx.lineBetween(
+        cx + Math.cos(a1) * 112,
+        cy + Math.sin(a1) * 112,
+        cx + Math.cos(a2) * 112,
+        cy + Math.sin(a2) * 112
+      );
+    }
+    this.bossFloorGfx.setVisible(true);
+  }
+
+  private setupCollisions() {
+    this.physics.add.collider(this.player, this.walls);
+    this.physics.add.collider(this.enemySys.enemies, this.walls);
+    this.physics.add.collider(this.bulletSys.playerBullets, this.walls, (bObj) => {
+      const b = bObj as Phaser.Physics.Arcade.Sprite;
+      if (!b.active) return;
+      this.vfx.burstSparks(b.x, b.y, 0x38bdf8, 4, 0.6);
+      b.destroy();
+    });
+    this.physics.add.collider(this.bulletSys.enemyBullets, this.walls, (bObj) => {
+      const b = bObj as Phaser.Physics.Arcade.Sprite;
+      if (!b.active) return;
+      this.vfx.burstSparks(b.x, b.y, 0xf43f5e, 4, 0.5);
+      b.destroy();
+    });
+
+    this.physics.add.overlap(this.bulletSys.playerBullets, this.enemySys.enemies, this.onPlayerBulletHitEnemy, undefined, this);
+    this.physics.add.overlap(this.player, this.bulletSys.enemyBullets, this.onEnemyBulletHitPlayer, undefined, this);
+    this.physics.add.overlap(this.player, this.enemySys.enemies, this.onPlayerTouchEnemy, undefined, this);
+    this.physics.add.overlap(this.player, this.pickups, this.onPickup, undefined, this);
   }
 
   private setupKeyboard() {
@@ -144,133 +265,22 @@ export class DungeonScene extends Phaser.Scene {
     this.keys.U.on('down', () => this.triggerSkill3());
   }
 
-  private createHUDAndTouchControls() {
-    const cam = this.cameras.main;
-    cam.setBounds(0, 0, this.roomW, this.roomH);
-
-    // Top-left HUD
-    this.hudHpBar = this.add.graphics().setDepth(100).setScrollFactor(0);
-    this.hudXpBar = this.add.graphics().setDepth(100).setScrollFactor(0);
-    this.hudText = this.add
-      .text(18, 44, '', { fontSize: '13px', color: '#e2e8f0', fontStyle: 'bold', stroke: '#000', strokeThickness: 3 })
-      .setDepth(100)
-      .setScrollFactor(0);
-
-    // Boss HP Bar (top center, hidden unless Boss)
-    this.bossBarBg = this.add.graphics().setDepth(100).setScrollFactor(0).setVisible(false);
-    this.bossBarFill = this.add.graphics().setDepth(101).setScrollFactor(0).setVisible(false);
-    this.bossNameText = this.add
-      .text(this.roomW / 2, 16, '深渊魔王 · 玛尔斯', {
-        fontSize: '15px',
-        color: '#fca5a5',
-        fontStyle: 'bold',
-        stroke: '#000',
-        strokeThickness: 4,
-      })
-      .setOrigin(0.5, 0)
-      .setDepth(102)
-      .setScrollFactor(0)
-      .setVisible(false);
-
-    // Virtual Joystick (left side)
-    this.joyBase = this.add.circle(100, this.roomH - 100, 48, 0xffffff, 0.12).setDepth(90).setStrokeStyle(2, 0xffffff, 0.3);
-    this.joyThumb = this.add.circle(100, this.roomH - 100, 22, 0x38bdf8, 0.55).setDepth(91);
-
-    this.input.addPointer(3);
-    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      if (p.x < this.roomW * 0.5 && this.joyPointerId === null) {
-        this.joyPointerId = p.id;
-        this.joyOrigin.set(p.x, p.y);
-        this.joyBase.setPosition(p.x, p.y).setAlpha(1);
-        this.joyThumb.setPosition(p.x, p.y).setAlpha(1);
-      }
-    });
-    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (p.id === this.joyPointerId) {
-        const dx = p.x - this.joyOrigin.x;
-        const dy = p.y - this.joyOrigin.y;
-        const dist = Math.hypot(dx, dy);
-        const maxDist = 42;
-        if (dist > 0) {
-          const clamped = Math.min(dist, maxDist);
-          const nx = dx / dist;
-          const ny = dy / dist;
-          this.joyThumb.setPosition(this.joyOrigin.x + nx * clamped, this.joyOrigin.y + ny * clamped);
-          this.joyVec.set(nx * (clamped / maxDist), ny * (clamped / maxDist));
-        }
-      }
-    });
-    const resetJoy = (p: Phaser.Input.Pointer) => {
-      if (p.id === this.joyPointerId) {
-        this.joyPointerId = null;
-        this.joyVec.set(0, 0);
-        this.joyBase.setPosition(100, this.roomH - 100);
-        this.joyThumb.setPosition(100, this.roomH - 100);
-      }
-    };
-    this.input.on('pointerup', resetJoy);
-    this.input.on('pointercancel', resetJoy);
-
-    // Right side Action Buttons
-    this.createActionButton(this.roomW - 76, this.roomH - 76, 36, 0x38bdf8, '普攻', () => {
-      this.isAttackHeld = true;
-    }, () => {
-      this.isAttackHeld = false;
-    });
-
-    this.createActionButton(this.roomW - 154, this.roomH - 58, 25, 0xfbbf24, '冲刺', () => this.triggerDash(), undefined, 'dash');
-    this.createActionButton(this.roomW - 144, this.roomH - 122, 24, 0x34d399, '散射', () => this.triggerSkill1(), undefined, 's1');
-    this.createActionButton(this.roomW - 88, this.roomH - 154, 24, 0xa855f7, '星爆', () => this.triggerSkill2(), undefined, 's2');
-    this.createActionButton(this.roomW - 36, this.roomH - 142, 22, 0xf43f5e, '狂暴', () => this.triggerSkill3(), undefined, 's3');
-  }
-
-  private createActionButton(
-    x: number,
-    y: number,
-    radius: number,
-    color: number,
-    label: string,
-    onDown: () => void,
-    onUp?: () => void,
-    cdKey?: string
-  ) {
-    const bg = this.add.circle(x, y, radius, color, 0.35).setDepth(90).setStrokeStyle(2, color, 0.85).setInteractive();
-    this.add
-      .text(x, y, label, { fontSize: '12px', color: '#ffffff', fontStyle: 'bold', stroke: '#000', strokeThickness: 3 })
-      .setOrigin(0.5)
-      .setDepth(92);
-    if (cdKey) {
-      this.cdTexts[cdKey] = this.add
-        .text(x, y + radius + 10, '', { fontSize: '11px', color: '#fde047', fontStyle: 'bold', stroke: '#000', strokeThickness: 2 })
-        .setOrigin(0.5)
-        .setDepth(92);
-    }
-    bg.on('pointerdown', () => {
-      bg.setAlpha(0.75);
-      onDown();
-    });
-    const up = () => {
-      bg.setAlpha(0.35);
-      if (onUp) onUp();
-    };
-    bg.on('pointerup', up);
-    bg.on('pointerout', up);
-  }
-
   private startRoom(idx: number) {
     this.roomIndex = idx;
     this.roomCleared = false;
+    this.bossFloorGfx.setVisible(false);
     if (this.portal) { this.portal.destroy(); this.portal = undefined; }
+    if (this.portalGlow) { this.portalGlow.destroy(); this.portalGlow = undefined; }
     if (this.chest) { this.chest.destroy(); this.chest = undefined; }
-    this.enemyBullets.clear(true, true);
-    this.playerBullets.clear(true, true);
-    this.enemies.clear(true, true);
-    this.player.setPosition(this.roomW / 2, this.roomH - 80);
+
+    this.bulletSys.clearAll();
+    this.enemySys.clearAll();
+    this.player.setPosition(ROOM_W / 2, ROOM_H - 80);
 
     const banner = this.add
-      .text(this.roomW / 2, this.roomH / 2 - 40, idx === this.maxRooms ? '⚠ BOSS 房：深渊魔王殿 ⚠' : `第 ${idx} / ${this.maxRooms} 关`, {
+      .text(ROOM_W / 2, ROOM_H / 2 - 40, idx === MAX_ROOMS ? '⚠ BOSS 房：深渊魔王殿 ⚠' : `第 ${idx} / ${MAX_ROOMS} 关`, {
         fontSize: '26px',
-        color: idx === this.maxRooms ? '#f87171' : '#fde047',
+        color: idx === MAX_ROOMS ? '#f87171' : '#fde047',
         fontStyle: 'bold',
         stroke: '#000',
         strokeThickness: 5,
@@ -280,74 +290,107 @@ export class DungeonScene extends Phaser.Scene {
     this.tweens.add({ targets: banner, alpha: 0, y: banner.y - 30, duration: 1800, onComplete: () => banner.destroy() });
 
     if (idx === 1) {
-      this.spawnEnemies('slime', 5);
+      this.enemySys.spawnGroup('slime', 5, idx);
     } else if (idx === 2) {
-      this.spawnEnemies('slime', 4);
-      this.spawnEnemies('goblin', 3);
+      this.enemySys.spawnGroup('slime', 4, idx);
+      this.enemySys.spawnGroup('goblin', 3, idx);
     } else if (idx === 3) {
-      // Treasure & Heal room
-      this.chest = this.physics.add.sprite(this.roomW / 2, this.roomH / 2, 'chest').setDepth(5);
+      this.chest = this.physics.add.sprite(ROOM_W / 2, ROOM_H / 2, 'chest').setDepth(5);
+      this.vfx.shockwaveRing(ROOM_W / 2, ROOM_H / 2, 0xfbbf24, 52, 600, 2);
       this.physics.add.overlap(this.player, this.chest, () => {
         if (!this.chest) return;
+        const cx = this.chest.x;
+        const cy = this.chest.y;
         this.chest.destroy();
         this.chest = undefined;
         sfx.levelUp();
-        this.hp = Math.min(this.maxHp, this.hp + 40);
-        this.coins += 50;
-        this.floatText(this.player.x, this.player.y - 24, '宝箱：+40 HP & +50 金币!', '#4ade80');
+        this.vfx.burstSparks(cx, cy, 0xfacc15, 24, 1.3);
+        this.vfx.shockwaveRing(cx, cy, 0x4ade80, 65, 350, 3);
+        this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 40);
+        this.stats.coins += 50;
+        this.floatText(this.player.x, this.player.y - 24, '宝箱：+40 HP & +50 金币!', '#4ade80', 15);
         this.markRoomCleared();
       });
     } else if (idx === 4) {
-      this.spawnEnemies('goblin', 4);
-      this.spawnEnemies('mage', 3);
+      this.enemySys.spawnGroup('goblin', 4, idx);
+      this.enemySys.spawnGroup('mage', 3, idx);
     } else if (idx === 5) {
       sfx.bossWarn();
-      this.spawnBoss();
+      this.cameras.main.shake(260, 0.008);
+      this.drawBossSummoningCircle();
+      this.enemySys.spawnBoss();
+      this.hud.setBossBarVisible(true);
     }
-  }
-
-  private spawnEnemies(type: 'slime' | 'goblin' | 'mage', count: number) {
-    const tex = type === 'mage' ? 'mage_enemy' : type;
-    for (let i = 0; i < count; i++) {
-      const x = Phaser.Math.Between(90, this.roomW - 90);
-      const y = Phaser.Math.Between(80, this.roomH / 2);
-      const e = this.enemies.create(x, y, tex) as Phaser.Physics.Arcade.Sprite;
-      e.setDepth(8).setCollideWorldBounds(true);
-      const hp = type === 'slime' ? 45 + this.roomIndex * 10 : type === 'goblin' ? 60 + this.roomIndex * 12 : 80 + this.roomIndex * 15;
-      const data: EnemyData = {
-        hp,
-        maxHp: hp,
-        speed: type === 'slime' ? 75 : type === 'goblin' ? 95 : 55,
-        type,
-        fireTimer: Phaser.Math.Between(600, 1500),
-      };
-      e.setData('info', data);
-    }
-  }
-
-  private spawnBoss() {
-    const boss = this.enemies.create(this.roomW / 2, 130, 'boss') as Phaser.Physics.Arcade.Sprite;
-    boss.setDepth(9).setCollideWorldBounds(true).setScale(1.3);
-    const data: EnemyData = { hp: 900, maxHp: 900, speed: 65, type: 'boss', fireTimer: 1000, phase: 1, bossAngle: 0 };
-    boss.setData('info', data);
-    this.bossBarBg.setVisible(true);
-    this.bossBarFill.setVisible(true);
-    this.bossNameText.setVisible(true);
   }
 
   update(time: number, delta: number) {
     if (this.gameOver) return;
 
-    // Cooldowns
     this.dashCd = Math.max(0, this.dashCd - delta);
     this.skill1Cd = Math.max(0, this.skill1Cd - delta);
     this.skill2Cd = Math.max(0, this.skill2Cd - delta);
     this.skill3Cd = Math.max(0, this.skill3Cd - delta);
 
-    // Movement
+    this.updateAnimationsAndTorches(time, delta);
+    this.updatePlayerMovement(time, delta);
+    this.updateOverdriveAndPortal(time, delta);
+
+    const isOverdrive = time < this.overdriveUntil;
+    if (isOverdrive !== this.wasOverdrive) {
+      this.wasOverdrive = isOverdrive;
+      this.weaponSprite.setTexture(isOverdrive ? 'weapon_bow_overdrive' : 'weapon_bow');
+      this.hud.setOverdriveIcon(isOverdrive);
+    }
+
+    const aimAngle = this.enemySys.getNearestAngleFrom(this.player.x, this.player.y, this.player.flipX ? Math.PI : 0);
+    this.weaponRecoil = Math.max(0, this.weaponRecoil - delta * 0.045);
+    const orbitDist = 15 - this.weaponRecoil;
+    this.weaponSprite.setPosition(
+      this.player.x + Math.cos(aimAngle) * orbitDist,
+      this.player.y + 2 + Math.sin(aimAngle) * orbitDist
+    );
+    this.weaponSprite.setRotation(aimAngle);
+
+    const attacking = this.isAttackHeld || this.keys?.J.isDown;
+    if (attacking && time - this.lastFire > (isOverdrive ? 95 : 175)) {
+      this.lastFire = time;
+      this.weaponRecoil = 6;
+      this.bulletSys.firePlayerPrimary(this.player, aimAngle, this.stats.atk, isOverdrive);
+    }
+
+    this.bulletSys.updateEnemyBullets(time, this.player);
+    this.enemySys.update(delta, this.animFrame, this.player, this.gameOver, (bx, by) => {
+      this.floatText(bx, by - 45, '魔王狂暴化！弹幕觉醒!', '#f43f5e', 17);
+    });
+
+    this.hud.update(
+      this.stats,
+      this.roomIndex,
+      { dash: this.dashCd, s1: this.skill1Cd, s2: this.skill2Cd, s3: this.skill3Cd },
+      this.enemySys.getBossData()
+    );
+  }
+
+  private updateAnimationsAndTorches(time: number, delta: number) {
+    this.animTimer += delta;
+    if (this.animTimer >= 220) {
+      this.animTimer = 0;
+      this.animFrame = this.animFrame === 0 ? 1 : 0;
+      this.player.setTexture(`hero_${this.animFrame}`);
+      for (const t of this.torches) t.sprite.setTexture(`torch_${this.animFrame}`);
+    }
+    for (let i = 0; i < this.torches.length; i++) {
+      const t = this.torches[i];
+      const pulse = Math.sin(time * 0.008 + i * 1.7) * 0.14;
+      t.glow.setScale(t.baseScale + pulse);
+      t.glow.setAlpha(0.28 + pulse * 0.25);
+    }
+  }
+
+  private updatePlayerMovement(time: number, delta: number) {
     if (!this.isDashing) {
-      let vx = this.joyVec.x;
-      let vy = this.joyVec.y;
+      let vx = this.hud.joyVec.x;
+      let vy = this.hud.joyVec.y;
       if (this.keys) {
         if (this.keys.A.isDown || this.cursors?.left.isDown) vx -= 1;
         if (this.keys.D.isDown || this.cursors?.right.isDown) vx += 1;
@@ -355,7 +398,7 @@ export class DungeonScene extends Phaser.Scene {
         if (this.keys.S.isDown || this.cursors?.down.isDown) vy += 1;
       }
       const len = Math.hypot(vx, vy);
-      const spd = time < this.overdriveUntil ? this.speed * 1.45 : this.speed;
+      const spd = time < this.overdriveUntil ? this.stats.speed * 1.4 : this.stats.speed;
       if (len > 0) {
         this.player.setVelocity((vx / len) * spd, (vy / len) * spd);
         if (vx < 0) this.player.setFlipX(true);
@@ -363,179 +406,147 @@ export class DungeonScene extends Phaser.Scene {
       } else {
         this.player.setVelocity(0, 0);
       }
-    }
-
-    // Attack
-    const attacking = this.isAttackHeld || this.keys?.J.isDown;
-    const fireInterval = time < this.overdriveUntil ? 95 : 185;
-    if (attacking && time - this.lastFire > fireInterval) {
-      this.lastFire = time;
-      this.firePlayerBullet();
-    }
-
-    // Enemies AI
-    for (const obj of this.enemies.getChildren()) {
-      const e = obj as Phaser.Physics.Arcade.Sprite;
-      if (!e.active) continue;
-      const info = e.getData('info') as EnemyData;
-      const angleToPlayer = Phaser.Math.Angle.Between(e.x, e.y, this.player.x, this.player.y);
-      const dist = Phaser.Math.Distance.Between(e.x, e.y, this.player.x, this.player.y);
-
-      if (info.type === 'slime') {
-        e.setVelocity(Math.cos(angleToPlayer) * info.speed, Math.sin(angleToPlayer) * info.speed);
-      } else if (info.type === 'goblin') {
-        const moveSpd = dist > 180 ? info.speed : dist < 110 ? -info.speed * 0.7 : 0;
-        e.setVelocity(Math.cos(angleToPlayer) * moveSpd, Math.sin(angleToPlayer) * moveSpd);
-        info.fireTimer -= delta;
-        if (info.fireTimer <= 0) {
-          info.fireTimer = 1400;
-          this.spawnEnemyBullet(e.x, e.y, angleToPlayer, 220, 'bullet_enemy');
-        }
-      } else if (info.type === 'mage') {
-        e.setVelocity(0, 0);
-        info.fireTimer -= delta;
-        if (info.fireTimer <= 0) {
-          info.fireTimer = 1800;
-          for (let k = -1; k <= 1; k++) {
-            this.spawnEnemyBullet(e.x, e.y, angleToPlayer + k * 0.25, 190, 'bullet_enemy');
-          }
-        }
-      } else if (info.type === 'boss') {
-        e.setVelocity(Math.cos(angleToPlayer) * info.speed, Math.sin(angleToPlayer) * info.speed);
-        info.fireTimer -= delta;
-        if (info.fireTimer <= 0) {
-          const enraged = info.hp < info.maxHp * 0.5;
-          info.fireTimer = enraged ? 420 : 650;
-          info.bossAngle = (info.bossAngle || 0) + 0.45;
-          const count = enraged ? 12 : 8;
-          for (let i = 0; i < count; i++) {
-            const a = info.bossAngle + (Math.PI * 2 * i) / count;
-            this.spawnEnemyBullet(e.x, e.y, a, enraged ? 230 : 185, 'bullet_boss');
-          }
-        }
+    } else {
+      this.afterimageTimer += delta;
+      if (this.afterimageTimer >= 35) {
+        this.afterimageTimer = 0;
+        this.vfx.spawnAfterimage(this.player, time < this.overdriveUntil ? 0xf43f5e : 0x38bdf8);
       }
     }
 
-    this.updateHUD();
+    this.playerShadow.setPosition(this.player.x, this.player.y + 17);
+    this.hitboxDot.setPosition(this.player.x, this.player.y + 2);
   }
 
-  private getNearestEnemyAngle(): number {
-    let bestDist = Infinity;
-    let bestAngle = this.player.flipX ? Math.PI : 0;
-    for (const obj of this.enemies.getChildren()) {
-      const e = obj as Phaser.Physics.Arcade.Sprite;
-      if (!e.active) continue;
-      const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, e.x, e.y);
-      if (d < bestDist) {
-        bestDist = d;
-        bestAngle = Phaser.Math.Angle.Between(this.player.x, this.player.y, e.x, e.y);
+  private updateOverdriveAndPortal(time: number, delta: number) {
+    this.auraGfx.clear();
+    if (time < this.overdriveUntil) {
+      const rot = time * 0.004;
+      this.auraGfx.lineStyle(2, 0xf43f5e, 0.75);
+      this.auraGfx.strokeCircle(this.player.x, this.player.y + 4, 28);
+      this.auraGfx.lineStyle(1.5, 0xfbbf24, 0.7);
+      for (let i = 0; i < 3; i++) {
+        const a1 = rot + (i * Math.PI * 2) / 3;
+        const a2 = a1 + (Math.PI * 2) / 3;
+        this.auraGfx.lineBetween(
+          this.player.x + Math.cos(a1) * 26,
+          this.player.y + 4 + Math.sin(a1) * 26,
+          this.player.x + Math.cos(a2) * 26,
+          this.player.y + 4 + Math.sin(a2) * 26
+        );
+      }
+      this.auraBurstTimer += delta;
+      if (this.auraBurstTimer > 120) {
+        this.auraBurstTimer = 0;
+        this.vfx.burstSparks(this.player.x + Phaser.Math.Between(-14, 14), this.player.y + 12, 0xf43f5e, 2, 0.5);
       }
     }
-    return bestAngle;
-  }
 
-  private firePlayerBullet() {
-    sfx.shoot();
-    const angle = this.getNearestEnemyAngle();
-    this.spawnPlayerBullet(this.player.x, this.player.y, angle, 520, 'bullet_player', this.atk);
-  }
-
-  private spawnPlayerBullet(x: number, y: number, angle: number, speed: number, tex: string, dmg: number) {
-    const b = this.playerBullets.create(x, y, tex) as Phaser.Physics.Arcade.Sprite;
-    if (!b) return;
-    b.setDepth(9);
-    b.setData('dmg', dmg);
-    b.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed);
-    this.time.delayedCall(1600, () => { if (b.active) b.destroy(); });
-  }
-
-  private spawnEnemyBullet(x: number, y: number, angle: number, speed: number, tex: string) {
-    const b = this.enemyBullets.create(x, y, tex) as Phaser.Physics.Arcade.Sprite;
-    if (!b) return;
-    b.setDepth(9);
-    b.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed);
-    this.time.delayedCall(3500, () => { if (b.active) b.destroy(); });
+    if (this.portal?.active) {
+      this.portalParticleTimer += delta;
+      if (this.portalParticleTimer > 140) {
+        this.portalParticleTimer = 0;
+        this.vfx.burstSparks(
+          this.portal.x + Phaser.Math.Between(-16, 16),
+          this.portal.y + Phaser.Math.Between(-10, 10),
+          Math.random() < 0.5 ? 0x22d3ee : 0xa855f7,
+          3,
+          0.45
+        );
+      }
+    }
   }
 
   private triggerDash() {
     if (this.dashCd > 0 || this.isDashing || this.gameOver) return;
-    this.dashCd = 1400;
+    this.dashCd = 1300;
     this.isDashing = true;
     this.isInvuln = true;
+    this.afterimageTimer = 0;
     sfx.dash();
-    const vx = this.joyVec.length() > 0.1 ? this.joyVec.x : this.player.flipX ? -1 : 1;
-    const vy = this.joyVec.length() > 0.1 ? this.joyVec.y : 0;
+    this.vfx.shockwaveRing(this.player.x, this.player.y, 0x38bdf8, 32, 200, 2);
+    const vx = this.hud.joyVec.length() > 0.1 ? this.hud.joyVec.x : this.player.flipX ? -1 : 1;
+    const vy = this.hud.joyVec.length() > 0.1 ? this.hud.joyVec.y : 0;
     const len = Math.hypot(vx, vy) || 1;
-    this.player.setVelocity((vx / len) * 540, (vy / len) * 540);
-    this.player.setAlpha(0.5);
-    this.time.delayedCall(180, () => {
+    this.player.setVelocity((vx / len) * 560, (vy / len) * 560);
+    this.player.setAlpha(0.65);
+    this.time.delayedCall(185, () => {
       this.isDashing = false;
       this.isInvuln = false;
-      this.player.setAlpha(1);
+      if (this.player.active) this.player.setAlpha(1);
     });
   }
 
   private triggerSkill1() {
     if (this.skill1Cd > 0 || this.gameOver) return;
     this.skill1Cd = 3000;
-    sfx.skill();
-    const base = this.getNearestEnemyAngle();
-    for (let i = -3; i <= 3; i++) {
-      this.spawnPlayerBullet(this.player.x, this.player.y, base + i * 0.14, 480, 'bullet_player', Math.round(this.atk * 1.1));
-    }
+    const base = this.enemySys.getNearestAngleFrom(this.player.x, this.player.y, this.player.flipX ? Math.PI : 0);
+    this.weaponRecoil = 8;
+    this.bulletSys.fireSkillScatter(this.player, base, this.stats.atk);
   }
 
   private triggerSkill2() {
     if (this.skill2Cd > 0 || this.gameOver) return;
     this.skill2Cd = 6000;
-    sfx.skill();
-    for (let i = 0; i < 16; i++) {
-      const a = (Math.PI * 2 * i) / 16;
-      this.spawnPlayerBullet(this.player.x, this.player.y, a, 380, 'skill_orb', Math.round(this.atk * 1.6));
-    }
+    this.bulletSys.fireSkillStarburst(this.player, this.stats.atk);
   }
 
   private triggerSkill3() {
     if (this.skill3Cd > 0 || this.gameOver) return;
     this.skill3Cd = 10000;
     sfx.levelUp();
-    this.overdriveUntil = this.time.now + 4000;
-    this.floatText(this.player.x, this.player.y - 26, '狂暴领域!', '#f43f5e');
+    this.overdriveUntil = this.time.now + 4500;
+    this.vfx.shockwaveRing(this.player.x, this.player.y, 0xf43f5e, 85, 360, 4);
+    this.vfx.burstSparks(this.player.x, this.player.y, 0xfbbf24, 24, 1.4);
+    this.cameras.main.shake(110, 0.006);
+    this.floatText(this.player.x, this.player.y - 28, '狂暴领域!', '#f43f5e', 17);
   }
 
   private onPlayerBulletHitEnemy(bObj: unknown, eObj: unknown) {
     const b = bObj as Phaser.Physics.Arcade.Sprite;
     const e = eObj as Phaser.Physics.Arcade.Sprite;
     if (!b.active || !e.active) return;
-    const dmg = (b.getData('dmg') as number) || this.atk;
+
+    const dmg = (b.getData('dmg') as number) || this.stats.atk;
+    const isCrit = Boolean(b.getData('crit'));
+    const bx = b.x;
+    const by = b.y;
     b.destroy();
 
     const info = e.getData('info') as EnemyData;
     info.hp -= dmg;
-    sfx.hit();
+    if (isCrit) sfx.crit();
+    else sfx.hit();
+
+    this.vfx.burstSparks(bx, by, isCrit ? 0xfacc15 : 0x7dd3fc, isCrit ? 9 : 5, 0.9);
     e.setTint(0xffffff);
-    this.time.delayedCall(70, () => { if (e.active) e.clearTint(); });
-    this.floatText(e.x, e.y - 16, `-${dmg}`, '#fde047');
+    this.time.delayedCall(65, () => { if (e.active) e.clearTint(); });
+    this.floatText(e.x + Phaser.Math.Between(-8, 8), e.y - 18, isCrit ? `暴击 -${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#fef08a', isCrit ? 16 : 13);
 
     if (info.hp <= 0) {
       const isBoss = info.type === 'boss';
+      const deathColor =
+        info.type === 'slime' ? 0xf43f5e : info.type === 'goblin' ? 0x84cc16 : info.type === 'mage' ? 0xa855f7 : 0xdc2626;
+      this.vfx.enemyExplosion(e.x, e.y, deathColor, isBoss);
+      info.shadow?.destroy();
       this.spawnDrop(e.x, e.y);
       e.destroy();
       this.gainXp(isBoss ? 100 : 20);
       if (isBoss) {
-        this.bossBarBg.setVisible(false);
-        this.bossBarFill.setVisible(false);
-        this.bossNameText.setVisible(false);
-        this.triggerVictory();
-      } else if (this.enemies.countActive(true) === 0 && !this.roomCleared) {
+        this.hud.setBossBarVisible(false);
+        this.gameOver = true;
+        sfx.victory();
+        this.hud.showEndOverlay('🎉 通关成功！深渊魔王已被击败', '#4ade80', this.stats, () => this.scene.restart());
+      } else if (this.enemySys.enemies.countActive(true) === 0 && !this.roomCleared) {
         this.markRoomCleared();
       }
     }
   }
 
-  private onEnemyBulletHitPlayer(pObj: unknown, bObj: unknown) {
+  private onEnemyBulletHitPlayer(_pObj: unknown, bObj: unknown) {
     const b = bObj as Phaser.Physics.Arcade.Sprite;
     if (!b.active || this.isInvuln || this.gameOver) return;
+    this.vfx.burstSparks(b.x, b.y, 0xf87171, 8, 0.9);
     b.destroy();
     this.damagePlayer(12);
   }
@@ -546,18 +557,22 @@ export class DungeonScene extends Phaser.Scene {
   }
 
   private damagePlayer(amount: number) {
-    this.hp = Math.max(0, this.hp - amount);
+    this.stats.hp = Math.max(0, this.stats.hp - amount);
     this.isInvuln = true;
     sfx.hit();
-    this.cameras.main.shake(120, 0.008);
+    this.cameras.main.shake(130, 0.008);
+    this.vfx.flashDamageEdge();
     this.player.setTint(0xef4444);
-    this.floatText(this.player.x, this.player.y - 20, `-${amount}`, '#f87171');
+    this.floatText(this.player.x, this.player.y - 20, `-${amount}`, '#f87171', 15);
     this.time.delayedCall(550, () => {
       this.isInvuln = false;
       if (this.player.active) this.player.clearTint();
     });
-    if (this.hp <= 0) {
-      this.triggerGameOver();
+    if (this.stats.hp <= 0) {
+      this.gameOver = true;
+      this.player.setVelocity(0, 0);
+      this.vfx.enemyExplosion(this.player.x, this.player.y, 0xef4444, false);
+      this.hud.showEndOverlay('💀 勇者倒下了...', '#f87171', this.stats, () => this.scene.restart());
     }
   }
 
@@ -565,107 +580,70 @@ export class DungeonScene extends Phaser.Scene {
     const key = Math.random() < 0.25 ? 'heart' : 'coin';
     const item = this.pickups.create(x, y, key) as Phaser.Physics.Arcade.Sprite;
     item.setData('kind', key).setDepth(6);
+    this.tweens.add({ targets: item, y: y - 5, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
   }
 
   private onPickup(_p: unknown, itemObj: unknown) {
     const item = itemObj as Phaser.Physics.Arcade.Sprite;
     const kind = item.getData('kind');
+    const ix = item.x;
+    const iy = item.y;
     item.destroy();
     sfx.coin();
     if (kind === 'coin') {
-      this.coins += 10;
-      this.floatText(this.player.x, this.player.y - 20, '+10G', '#facc15');
+      this.stats.coins += 10;
+      this.vfx.burstSparks(ix, iy, 0xfacc15, 8, 0.8);
+      this.floatText(this.player.x, this.player.y - 20, '+10G', '#facc15', 14);
     } else {
-      this.hp = Math.min(this.maxHp, this.hp + 20);
-      this.floatText(this.player.x, this.player.y - 20, '+20 HP', '#4ade80');
+      this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 20);
+      this.vfx.burstSparks(ix, iy, 0xfb7185, 8, 0.8);
+      this.floatText(this.player.x, this.player.y - 20, '+20 HP', '#4ade80', 14);
     }
   }
 
   private gainXp(amount: number) {
-    this.xp += amount;
-    while (this.xp >= this.xpToNext) {
-      this.xp -= this.xpToNext;
-      this.level++;
-      this.xpToNext = Math.round(this.xpToNext * 1.35);
-      this.maxHp += 20;
-      this.atk += 4;
-      this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.25));
+    this.stats.xp += amount;
+    while (this.stats.xp >= this.stats.xpToNext) {
+      this.stats.xp -= this.stats.xpToNext;
+      this.stats.level++;
+      this.stats.xpToNext = Math.round(this.stats.xpToNext * 1.35);
+      this.stats.maxHp += 20;
+      this.stats.atk += 4;
+      this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + Math.round(this.stats.maxHp * 0.25));
       sfx.levelUp();
-      this.floatText(this.player.x, this.player.y - 32, `LEVEL UP! Lv.${this.level}`, '#38bdf8');
+      this.vfx.shockwaveRing(this.player.x, this.player.y, 0x38bdf8, 70, 380, 4);
+      this.vfx.burstSparks(this.player.x, this.player.y, 0xfacc15, 22, 1.3);
+      this.floatText(this.player.x, this.player.y - 34, `LEVEL UP! Lv.${this.stats.level}`, '#38bdf8', 16);
     }
   }
 
   private markRoomCleared() {
     this.roomCleared = true;
-    this.floatText(this.roomW / 2, 120, '房间已清空！进入传送门 →', '#34d399');
-    this.portal = this.physics.add.sprite(this.roomW / 2, 76, 'portal').setDepth(5);
-    this.tweens.add({ targets: this.portal, angle: 360, duration: 2500, repeat: -1 });
+    this.floatText(ROOM_W / 2, 120, '房间已清空！进入传送门 →', '#34d399', 15);
+    this.portalGlow = this.add
+      .image(ROOM_W / 2, 76, 'glow_soft')
+      .setDepth(4)
+      .setTint(0x22d3ee)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setScale(1.8)
+      .setAlpha(0.6);
+    this.portal = this.physics.add.sprite(ROOM_W / 2, 76, 'portal').setDepth(5);
+    this.tweens.add({ targets: this.portal, angle: 360, duration: 2400, repeat: -1 });
+    this.tweens.add({ targets: this.portalGlow, scale: 2.3, alpha: 0.3, duration: 900, yoyo: true, repeat: -1 });
     this.physics.add.overlap(this.player, this.portal, () => {
-      if (this.roomCleared && this.roomIndex < this.maxRooms) {
+      if (this.roomCleared && this.roomIndex < MAX_ROOMS) {
         this.startRoom(this.roomIndex + 1);
       }
     });
   }
 
-  private triggerVictory() {
-    this.gameOver = true;
-    sfx.victory();
-    this.showEndOverlay('🎉 通关成功！深渊魔王已被击败', '#4ade80');
-  }
-
-  private triggerGameOver() {
-    this.gameOver = true;
-    this.player.setVelocity(0, 0);
-    this.showEndOverlay('💀 勇者倒下了...', '#f87171');
-  }
-
-  private showEndOverlay(title: string, color: string) {
-    this.add.rectangle(this.roomW / 2, this.roomH / 2, this.roomW, this.roomH, 0x000000, 0.65).setDepth(150);
-    this.add.text(this.roomW / 2, this.roomH / 2 - 40, title, {
-      fontSize: '28px', color, fontStyle: 'bold', stroke: '#000', strokeThickness: 5,
-    }).setOrigin(0.5).setDepth(151);
-
-    const btn = this.add.text(this.roomW / 2, this.roomH / 2 + 30, '点击重新开始', {
-      fontSize: '20px', color: '#ffffff', backgroundColor: '#2563eb', padding: { x: 20, y: 10 },
-    }).setOrigin(0.5).setDepth(151).setInteractive();
-    btn.on('pointerdown', () => this.scene.restart());
-  }
-
-  private floatText(x: number, y: number, msg: string, color: string) {
-    const t = this.add.text(x, y, msg, { fontSize: '14px', color, fontStyle: 'bold', stroke: '#000', strokeThickness: 3 })
-      .setOrigin(0.5).setDepth(110);
-    this.tweens.add({ targets: t, y: y - 28, alpha: 0, duration: 750, onComplete: () => t.destroy() });
-  }
-
-  private updateHUD() {
-    this.hudHpBar.clear();
-    this.hudHpBar.fillStyle(0x1e293b, 0.85).fillRect(16, 14, 180, 14);
-    this.hudHpBar.fillStyle(0xef4444, 1).fillRect(18, 16, 176 * (this.hp / this.maxHp), 10);
-
-    this.hudXpBar.clear();
-    this.hudXpBar.fillStyle(0x1e293b, 0.85).fillRect(16, 30, 180, 8);
-    this.hudXpBar.fillStyle(0x38bdf8, 1).fillRect(17, 31, 178 * (this.xp / this.xpToNext), 6);
-
-    this.hudText.setText(`Lv.${this.level}  HP:${this.hp}/${this.maxHp}  ATK:${this.atk}  金币:${this.coins}  第${this.roomIndex}/${this.maxRooms}关`);
-
-    const setCd = (k: string, ms: number) => {
-      if (this.cdTexts[k]) this.cdTexts[k].setText(ms > 0 ? `${(ms / 1000).toFixed(1)}s` : '');
-    };
-    setCd('dash', this.dashCd);
-    setCd('s1', this.skill1Cd);
-    setCd('s2', this.skill2Cd);
-    setCd('s3', this.skill3Cd);
-
-    // Boss bar
-    if (this.bossBarBg.visible) {
-      for (const obj of this.enemies.getChildren()) {
-        const e = obj as Phaser.Physics.Arcade.Sprite;
-        const info = e.getData('info') as EnemyData;
-        if (info?.type === 'boss') {
-          this.bossBarBg.clear().fillStyle(0x1e293b, 0.9).fillRect(this.roomW / 2 - 160, 38, 320, 14);
-          this.bossBarFill.clear().fillStyle(0xdc2626, 1).fillRect(this.roomW / 2 - 158, 40, 316 * Math.max(0, info.hp / info.maxHp), 10);
-        }
-      }
-    }
+  private floatText(x: number, y: number, msg: string, color: string, fontSize = 14) {
+    const t = this.add
+      .text(x, y, msg, { fontSize: `${fontSize}px`, color, fontStyle: 'bold', stroke: '#000', strokeThickness: 3 })
+      .setOrigin(0.5)
+      .setDepth(110)
+      .setScale(0.75);
+    this.tweens.add({ targets: t, scaleX: 1.08, scaleY: 1.08, duration: 110, yoyo: true });
+    this.tweens.add({ targets: t, y: y - 30, alpha: 0, duration: 750, onComplete: () => t.destroy() });
   }
 }
