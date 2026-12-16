@@ -7,6 +7,11 @@ import { BulletSystem } from './systems/BulletSystem';
 import { EnemySystem } from './systems/EnemySystem';
 import { HudAndControls } from './ui/HudAndControls';
 
+import heroSpriteUrl from '../assets/hero_sprite.png';
+import slimeSpriteUrl from '../assets/slime_sprite.png';
+import goblinSpriteUrl from '../assets/goblin_sprite.png';
+import mageSpriteUrl from '../assets/mage_sprite.png';
+import bossSpriteUrl from '../assets/boss_sprite.png';
 import weaponBowUrl from '../assets/weapon_bow.png';
 import weaponBowOverdriveUrl from '../assets/weapon_bow_overdrive.png';
 import skillScatterUrl from '../assets/skill_scatter.png';
@@ -65,12 +70,22 @@ export class DungeonScene extends Phaser.Scene {
   }
 
   preload() {
-    if (!this.textures.exists('weapon_bow')) this.load.image('weapon_bow', weaponBowUrl);
-    if (!this.textures.exists('weapon_bow_overdrive')) this.load.image('weapon_bow_overdrive', weaponBowOverdriveUrl);
-    if (!this.textures.exists('skill_scatter')) this.load.image('skill_scatter', skillScatterUrl);
-    if (!this.textures.exists('skill_starburst')) this.load.image('skill_starburst', skillStarburstUrl);
-    if (!this.textures.exists('skill_berserk')) this.load.image('skill_berserk', skillBerserkUrl);
-    if (!this.textures.exists('skill_dash')) this.load.image('skill_dash', skillDashUrl);
+    const assets: [string, string][] = [
+      ['hero_sprite', heroSpriteUrl],
+      ['slime_sprite', slimeSpriteUrl],
+      ['goblin_sprite', goblinSpriteUrl],
+      ['mage_sprite', mageSpriteUrl],
+      ['boss_sprite', bossSpriteUrl],
+      ['weapon_bow', weaponBowUrl],
+      ['weapon_bow_overdrive', weaponBowOverdriveUrl],
+      ['skill_scatter', skillScatterUrl],
+      ['skill_starburst', skillStarburstUrl],
+      ['skill_berserk', skillBerserkUrl],
+      ['skill_dash', skillDashUrl],
+    ];
+    for (const [key, url] of assets) {
+      if (!this.textures.exists(key)) this.load.image(key, url);
+    }
   }
 
   create() {
@@ -128,18 +143,18 @@ export class DungeonScene extends Phaser.Scene {
     this.pickups = this.physics.add.group();
     this.auraGfx = this.add.graphics().setDepth(5).setBlendMode(Phaser.BlendModes.ADD);
 
-    this.playerShadow = this.add.image(ROOM_W / 2, ROOM_H - 74, 'shadow_oval').setDepth(4).setScale(1.1);
-    this.player = this.physics.add.sprite(ROOM_W / 2, ROOM_H - 90, 'hero_0');
-    this.player.setCollideWorldBounds(true).setDepth(10).setSize(12, 12).setOffset(15, 16);
+    this.playerShadow = this.add.image(ROOM_W / 2, ROOM_H - 72, 'shadow_oval').setDepth(4).setScale(1.25);
+    this.player = this.physics.add.sprite(ROOM_W / 2, ROOM_H - 90, 'hero_sprite');
+    this.player.setCollideWorldBounds(true).setDepth(10).setDisplaySize(50, 50);
+    this.player.setSize(14, 14).setOffset(25, 28);
 
-    // Equipped high-res pixel weapon sprite orbiting the hero
     this.weaponSprite = this.add
-      .image(this.player.x + 14, this.player.y, 'weapon_bow')
+      .image(this.player.x + 16, this.player.y, 'weapon_bow')
       .setDepth(11)
-      .setDisplaySize(32, 32);
+      .setDisplaySize(30, 30);
 
-    this.hitboxDot = this.add.circle(this.player.x, this.player.y, 3, 0x38bdf8, 0.75).setDepth(12);
-    this.hitboxDot.setStrokeStyle(1, 0xffffff, 0.9);
+    this.hitboxDot = this.add.circle(this.player.x, this.player.y, 3, 0x38bdf8, 0.8).setDepth(12);
+    this.hitboxDot.setStrokeStyle(1, 0xffffff, 0.95);
 
     this.setupCollisions();
     this.setupKeyboard();
@@ -191,14 +206,22 @@ export class DungeonScene extends Phaser.Scene {
     ];
     for (const pos of torchPositions) {
       const sprite = this.add.image(pos.x, pos.y, 'torch_0').setDepth(3);
+      // Floor light pool
+      this.add
+        .image(pos.x, pos.y + 18, 'glow_soft')
+        .setDepth(1)
+        .setTint(0xf59e0b)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setAlpha(0.16)
+        .setScale(2.8);
       const glow = this.add
         .image(pos.x, pos.y + 4, 'glow_soft')
         .setDepth(14)
         .setTint(0xf59e0b)
         .setBlendMode(Phaser.BlendModes.ADD)
-        .setAlpha(0.32)
-        .setScale(2.1);
-      this.torches.push({ sprite, glow, baseScale: 2.1 });
+        .setAlpha(0.34)
+        .setScale(2.2);
+      this.torches.push({ sprite, glow, baseScale: 2.2 });
     }
   }
 
@@ -344,10 +367,10 @@ export class DungeonScene extends Phaser.Scene {
 
     const aimAngle = this.enemySys.getNearestAngleFrom(this.player.x, this.player.y, this.player.flipX ? Math.PI : 0);
     this.weaponRecoil = Math.max(0, this.weaponRecoil - delta * 0.045);
-    const orbitDist = 15 - this.weaponRecoil;
+    const orbitDist = 17 - this.weaponRecoil;
     this.weaponSprite.setPosition(
       this.player.x + Math.cos(aimAngle) * orbitDist,
-      this.player.y + 2 + Math.sin(aimAngle) * orbitDist
+      this.player.y + 3 + Math.sin(aimAngle) * orbitDist
     );
     this.weaponSprite.setRotation(aimAngle);
 
@@ -358,8 +381,8 @@ export class DungeonScene extends Phaser.Scene {
       this.bulletSys.firePlayerPrimary(this.player, aimAngle, this.stats.atk, isOverdrive);
     }
 
-    this.bulletSys.updateEnemyBullets(time, this.player);
-    this.enemySys.update(delta, this.animFrame, this.player, this.gameOver, (bx, by) => {
+    this.bulletSys.updateBullets(time, delta, this.player);
+    this.enemySys.update(delta, this.player, this.gameOver, (bx, by) => {
       this.floatText(bx, by - 45, '魔王狂暴化！弹幕觉醒!', '#f43f5e', 17);
     });
 
@@ -376,7 +399,6 @@ export class DungeonScene extends Phaser.Scene {
     if (this.animTimer >= 220) {
       this.animTimer = 0;
       this.animFrame = this.animFrame === 0 ? 1 : 0;
-      this.player.setTexture(`hero_${this.animFrame}`);
       for (const t of this.torches) t.sprite.setTexture(`torch_${this.animFrame}`);
     }
     for (let i = 0; i < this.torches.length; i++) {
@@ -403,8 +425,10 @@ export class DungeonScene extends Phaser.Scene {
         this.player.setVelocity((vx / len) * spd, (vy / len) * spd);
         if (vx < 0) this.player.setFlipX(true);
         else if (vx > 0) this.player.setFlipX(false);
+        this.player.setRotation(Math.sin(time * 0.022) * 0.06);
       } else {
         this.player.setVelocity(0, 0);
+        this.player.setRotation(0);
       }
     } else {
       this.afterimageTimer += delta;
@@ -414,8 +438,8 @@ export class DungeonScene extends Phaser.Scene {
       }
     }
 
-    this.playerShadow.setPosition(this.player.x, this.player.y + 17);
-    this.hitboxDot.setPosition(this.player.x, this.player.y + 2);
+    this.playerShadow.setPosition(this.player.x, this.player.y + 19);
+    this.hitboxDot.setPosition(this.player.x, this.player.y + 3);
   }
 
   private updateOverdriveAndPortal(time: number, delta: number) {
@@ -423,16 +447,16 @@ export class DungeonScene extends Phaser.Scene {
     if (time < this.overdriveUntil) {
       const rot = time * 0.004;
       this.auraGfx.lineStyle(2, 0xf43f5e, 0.75);
-      this.auraGfx.strokeCircle(this.player.x, this.player.y + 4, 28);
-      this.auraGfx.lineStyle(1.5, 0xfbbf24, 0.7);
+      this.auraGfx.strokeCircle(this.player.x, this.player.y + 4, 30);
+      this.auraGfx.lineStyle(1.5, 0xfbbf24, 0.75);
       for (let i = 0; i < 3; i++) {
         const a1 = rot + (i * Math.PI * 2) / 3;
         const a2 = a1 + (Math.PI * 2) / 3;
         this.auraGfx.lineBetween(
-          this.player.x + Math.cos(a1) * 26,
-          this.player.y + 4 + Math.sin(a1) * 26,
-          this.player.x + Math.cos(a2) * 26,
-          this.player.y + 4 + Math.sin(a2) * 26
+          this.player.x + Math.cos(a1) * 28,
+          this.player.y + 4 + Math.sin(a1) * 28,
+          this.player.x + Math.cos(a2) * 28,
+          this.player.y + 4 + Math.sin(a2) * 28
         );
       }
       this.auraBurstTimer += delta;
@@ -464,7 +488,7 @@ export class DungeonScene extends Phaser.Scene {
     this.isInvuln = true;
     this.afterimageTimer = 0;
     sfx.dash();
-    this.vfx.shockwaveRing(this.player.x, this.player.y, 0x38bdf8, 32, 200, 2);
+    this.vfx.shockwaveRing(this.player.x, this.player.y, 0x38bdf8, 34, 200, 2);
     const vx = this.hud.joyVec.length() > 0.1 ? this.hud.joyVec.x : this.player.flipX ? -1 : 1;
     const vy = this.hud.joyVec.length() > 0.1 ? this.hud.joyVec.y : 0;
     const len = Math.hypot(vx, vy) || 1;
@@ -521,7 +545,7 @@ export class DungeonScene extends Phaser.Scene {
     this.vfx.burstSparks(bx, by, isCrit ? 0xfacc15 : 0x7dd3fc, isCrit ? 9 : 5, 0.9);
     e.setTint(0xffffff);
     this.time.delayedCall(65, () => { if (e.active) e.clearTint(); });
-    this.floatText(e.x + Phaser.Math.Between(-8, 8), e.y - 18, isCrit ? `暴击 -${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#fef08a', isCrit ? 16 : 13);
+    this.floatText(e.x + Phaser.Math.Between(-8, 8), e.y - 22, isCrit ? `暴击 -${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#fef08a', isCrit ? 16 : 13);
 
     if (info.hp <= 0) {
       const isBoss = info.type === 'boss';
@@ -563,7 +587,7 @@ export class DungeonScene extends Phaser.Scene {
     this.cameras.main.shake(130, 0.008);
     this.vfx.flashDamageEdge();
     this.player.setTint(0xef4444);
-    this.floatText(this.player.x, this.player.y - 20, `-${amount}`, '#f87171', 15);
+    this.floatText(this.player.x, this.player.y - 24, `-${amount}`, '#f87171', 15);
     this.time.delayedCall(550, () => {
       this.isInvuln = false;
       if (this.player.active) this.player.clearTint();
@@ -593,11 +617,11 @@ export class DungeonScene extends Phaser.Scene {
     if (kind === 'coin') {
       this.stats.coins += 10;
       this.vfx.burstSparks(ix, iy, 0xfacc15, 8, 0.8);
-      this.floatText(this.player.x, this.player.y - 20, '+10G', '#facc15', 14);
+      this.floatText(this.player.x, this.player.y - 24, '+10G', '#facc15', 14);
     } else {
       this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 20);
       this.vfx.burstSparks(ix, iy, 0xfb7185, 8, 0.8);
-      this.floatText(this.player.x, this.player.y - 20, '+20 HP', '#4ade80', 14);
+      this.floatText(this.player.x, this.player.y - 24, '+20 HP', '#4ade80', 14);
     }
   }
 
@@ -613,7 +637,7 @@ export class DungeonScene extends Phaser.Scene {
       sfx.levelUp();
       this.vfx.shockwaveRing(this.player.x, this.player.y, 0x38bdf8, 70, 380, 4);
       this.vfx.burstSparks(this.player.x, this.player.y, 0xfacc15, 22, 1.3);
-      this.floatText(this.player.x, this.player.y - 34, `LEVEL UP! Lv.${this.stats.level}`, '#38bdf8', 16);
+      this.floatText(this.player.x, this.player.y - 36, `LEVEL UP! Lv.${this.stats.level}`, '#38bdf8', 16);
     }
   }
 

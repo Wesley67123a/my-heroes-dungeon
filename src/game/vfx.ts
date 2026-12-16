@@ -241,4 +241,23 @@ export class VfxManager {
       },
     });
   }
+
+  bulletTrail(x: number, y: number, tint: number, size = 12) {
+    const t = this.scene.add
+      .image(x, y, 'glow_soft')
+      .setDepth(8)
+      .setTint(tint)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDisplaySize(size, size)
+      .setAlpha(0.65);
+    this.scene.tweens.add({
+      targets: t,
+      alpha: 0,
+      scaleX: t.scaleX * 0.4,
+      scaleY: t.scaleY * 0.4,
+      duration: 130,
+      onComplete: () => t.destroy(),
+    });
+  }
+
 }

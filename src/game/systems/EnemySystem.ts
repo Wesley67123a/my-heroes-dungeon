@@ -30,13 +30,27 @@ export class EnemySystem {
   }
 
   spawnGroup(type: 'slime' | 'goblin' | 'mage', count: number, roomIndex: number) {
-    const tex = type === 'mage' ? 'mage_enemy_0' : `${type}_0`;
+    const tex = `${type}_sprite`;
     for (let i = 0; i < count; i++) {
       const x = Phaser.Math.Between(90, ROOM_W - 90);
       const y = Phaser.Math.Between(80, ROOM_H / 2);
       const e = this.enemies.create(x, y, tex) as Phaser.Physics.Arcade.Sprite;
-      e.setDepth(8).setCollideWorldBounds(true).setSize(24, 24);
-      const shadow = this.scene.add.image(x, y + 14, 'shadow_oval').setDepth(4);
+      const dispSize = type === 'slime' ? 40 : 46;
+      e.setDepth(8).setCollideWorldBounds(true).setDisplaySize(dispSize, dispSize);
+      e.setSize(32, 32).setOffset((e.width - 32) / 2, (e.height - 32) / 2);
+
+      // Subtle squash-and-stretch breathing animation
+      this.scene.tweens.add({
+        targets: e,
+        scaleY: e.scaleY * 0.92,
+        scaleX: e.scaleX * 1.06,
+        duration: 420 + i * 40,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.InOut',
+      });
+
+      const shadow = this.scene.add.image(x, y + 18, 'shadow_oval').setDepth(4).setScale(1.1);
       const hp = type === 'slime' ? 45 + roomIndex * 10 : type === 'goblin' ? 60 + roomIndex * 12 : 80 + roomIndex * 15;
       const data: EnemyData = {
         hp,
@@ -52,9 +66,20 @@ export class EnemySystem {
   }
 
   spawnBoss(): EnemyData {
-    const boss = this.enemies.create(ROOM_W / 2, 130, 'boss_0') as Phaser.Physics.Arcade.Sprite;
-    boss.setDepth(9).setCollideWorldBounds(true).setScale(1.25).setSize(48, 48);
-    const shadow = this.scene.add.image(ROOM_W / 2, 165, 'shadow_oval').setDepth(4).setScale(2.4, 1.5);
+    const boss = this.enemies.create(ROOM_W / 2, 130, 'boss_sprite') as Phaser.Physics.Arcade.Sprite;
+    boss.setDepth(9).setCollideWorldBounds(true).setDisplaySize(96, 96);
+    boss.setSize(58, 58).setOffset((boss.width - 58) / 2, (boss.height - 58) / 2);
+
+    this.scene.tweens.add({
+      targets: boss,
+      scaleY: boss.scaleY * 0.95,
+      duration: 600,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.InOut',
+    });
+
+    const shadow = this.scene.add.image(ROOM_W / 2, 174, 'shadow_oval').setDepth(4).setScale(2.6, 1.5);
     const data: EnemyData = {
       hp: 950,
       maxHp: 950,
@@ -98,7 +123,6 @@ export class EnemySystem {
 
   update(
     delta: number,
-    animFrame: number,
     player: Phaser.Physics.Arcade.Sprite,
     isGameOver: boolean,
     onBossPhase2: (x: number, y: number) => void
@@ -110,23 +134,23 @@ export class EnemySystem {
       if (!e.active) continue;
       const info = e.getData('info') as EnemyData;
 
-      const baseKey = info.type === 'mage' ? 'mage_enemy' : info.type;
-      e.setTexture(`${baseKey}_${animFrame}`);
       if (info.shadow) {
-        info.shadow.setPosition(e.x, e.y + (info.type === 'boss' ? 35 : 15));
+        info.shadow.setPosition(e.x, e.y + (info.type === 'boss' ? 42 : 18));
       }
 
       if (info.type !== 'boss' && info.hp < info.maxHp) {
-        const bw = 28;
+        const bw = 30;
         const bx = e.x - bw / 2;
-        const by = e.y - 24;
+        const by = e.y - 28;
         this.hpGfx.fillStyle(0x0f172a, 0.85).fillRect(bx - 1, by - 1, bw + 2, 6);
         this.hpGfx.fillStyle(0xef4444, 1).fillRect(bx, by, bw * Math.max(0, info.hp / info.maxHp), 4);
       }
 
       const angleToPlayer = Phaser.Math.Angle.Between(e.x, e.y, player.x, player.y);
       const dist = Phaser.Math.Distance.Between(e.x, e.y, player.x, player.y);
-      e.setFlipX(player.x < e.x);
+      if (info.type !== 'boss') {
+        e.setFlipX(player.x < e.x);
+      }
 
       if (info.type === 'slime') {
         e.setVelocity(Math.cos(angleToPlayer) * info.speed, Math.sin(angleToPlayer) * info.speed);

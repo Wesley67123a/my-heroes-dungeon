@@ -48,8 +48,8 @@ export class HudAndControls {
 
     // Top-left RPG HUD Panel
     this.hudFrame = scene.add.graphics().setDepth(99).setScrollFactor(0);
-    this.hudFrame.fillStyle(0x090712, 0.72).fillRoundedRect(10, 8, 224, 54, 8);
-    this.hudFrame.lineStyle(1.5, 0x475569, 0.75).strokeRoundedRect(10, 8, 224, 54, 8);
+    this.hudFrame.fillStyle(0x090712, 0.72).fillRoundedRect(10, 8, 296, 56, 8);
+    this.hudFrame.lineStyle(1.5, 0x475569, 0.75).strokeRoundedRect(10, 8, 296, 56, 8);
 
     this.hudHpBar = scene.add.graphics().setDepth(100).setScrollFactor(0);
     this.hudXpBar = scene.add.graphics().setDepth(100).setScrollFactor(0);
@@ -280,13 +280,13 @@ export class HudAndControls {
     bossData: EnemyData | null
   ) {
     this.hudHpBar.clear();
-    this.hudHpBar.fillStyle(0x0f172a, 0.92).fillRoundedRect(16, 14, 210, 14, 4);
-    this.hudHpBar.fillStyle(0xef4444, 1).fillRoundedRect(18, 16, 206 * (stats.hp / stats.maxHp), 10, 3);
-    this.hudHpBar.fillStyle(0xfca5a5, 0.5).fillRect(18, 16, 206 * (stats.hp / stats.maxHp), 3);
+    this.hudHpBar.fillStyle(0x0f172a, 0.92).fillRoundedRect(16, 14, 282, 14, 4);
+    this.hudHpBar.fillStyle(0xef4444, 1).fillRoundedRect(18, 16, 278 * (stats.hp / stats.maxHp), 10, 3);
+    this.hudHpBar.fillStyle(0xfca5a5, 0.5).fillRect(18, 16, 278 * (stats.hp / stats.maxHp), 3);
 
     this.hudXpBar.clear();
-    this.hudXpBar.fillStyle(0x0f172a, 0.92).fillRoundedRect(16, 31, 210, 8, 3);
-    this.hudXpBar.fillStyle(0x38bdf8, 1).fillRoundedRect(17, 32, 208 * (stats.xp / stats.xpToNext), 6, 2);
+    this.hudXpBar.fillStyle(0x0f172a, 0.92).fillRoundedRect(16, 31, 282, 8, 3);
+    this.hudXpBar.fillStyle(0x38bdf8, 1).fillRoundedRect(17, 32, 280 * (stats.xp / stats.xpToNext), 6, 2);
 
     this.hudText.setText(
       `Lv.${stats.level}  HP:${stats.hp}/${stats.maxHp}  ATK:${stats.atk}  G:${stats.coins}  擦弹:${stats.grazeCount}  [${roomIndex}/${MAX_ROOMS}]`

@@ -16,6 +16,7 @@ export class BulletSystem {
   private scene: Phaser.Scene;
   private vfx: VfxManager;
   private callbacks: BulletSystemCallbacks;
+  private trailTimer = 0;
 
   constructor(scene: Phaser.Scene, vfx: VfxManager, callbacks: BulletSystemCallbacks) {
     this.scene = scene;
@@ -47,6 +48,7 @@ export class BulletSystem {
     b.setSize(12, 12);
     b.setData('dmg', dmg);
     b.setData('crit', isCrit);
+    b.setData('trailColor', tex === 'skill_orb' ? 0x34d399 : isCrit ? 0xf97316 : 0x38bdf8);
     b.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed);
     this.scene.time.delayedCall(1500, () => {
       if (b.active) b.destroy();
@@ -69,6 +71,7 @@ export class BulletSystem {
     b.setData('homing', homing);
     b.setData('bornAt', this.scene.time.now);
     b.setData('grazed', false);
+    b.setData('trailColor', tex.includes('boss') ? 0xe879f9 : tex === 'bullet_enemy_orb' ? 0xa855f7 : 0xf43f5e);
     b.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed);
     this.scene.time.delayedCall(3600, () => {
       if (b.active) b.destroy();
@@ -79,10 +82,10 @@ export class BulletSystem {
   firePlayerPrimary(player: Phaser.Physics.Arcade.Sprite, angle: number, atk: number, isOverdrive: boolean) {
     sfx.shoot();
     this.vfx.muzzleFlash(
-      player.x + Math.cos(angle) * 14,
-      player.y + Math.sin(angle) * 14,
+      player.x + Math.cos(angle) * 18,
+      player.y + Math.sin(angle) * 18,
       isOverdrive ? 0xf97316 : 0x38bdf8,
-      14
+      16
     );
 
     if (isOverdrive) {
@@ -109,8 +112,10 @@ export class BulletSystem {
 
   fireSkillScatter(player: Phaser.Physics.Arcade.Sprite, baseAngle: number, atk: number) {
     sfx.skill();
-    this.vfx.slashArc(player.x, player.y, baseAngle, 0x34d399, 58);
-    this.vfx.muzzleFlash(player.x, player.y, 0x34d399, 26);
+    this.vfx.slashArc(player.x, player.y, baseAngle, 0x34d399, 64);
+    this.vfx.slashArc(player.x, player.y, baseAngle, 0x38bdf8, 46);
+    this.vfx.muzzleFlash(player.x, player.y, 0x34d399, 30);
+    this.vfx.burstSparks(player.x, player.y, 0x6ee7b7, 14, 1.15);
     for (let i = -3; i <= 3; i++) {
       this.spawnPlayerBullet(player.x, player.y, baseAngle + i * 0.13, 520, 'bullet_player', Math.round(atk * 1.15), false);
     }
@@ -118,9 +123,10 @@ export class BulletSystem {
 
   fireSkillStarburst(player: Phaser.Physics.Arcade.Sprite, atk: number) {
     sfx.skill();
-    this.vfx.shockwaveRing(player.x, player.y, 0x34d399, 78, 340, 4);
-    this.vfx.burstSparks(player.x, player.y, 0xa7f3d0, 18, 1.2);
-    this.scene.cameras.main.shake(100, 0.005);
+    this.vfx.shockwaveRing(player.x, player.y, 0x34d399, 86, 360, 4);
+    this.vfx.shockwaveRing(player.x, player.y, 0xa855f7, 56, 280, 3);
+    this.vfx.burstSparks(player.x, player.y, 0xa7f3d0, 24, 1.35);
+    this.scene.cameras.main.shake(110, 0.005);
 
     for (let i = 0; i < 16; i++) {
       const a = (Math.PI * 2 * i) / 16;
@@ -135,10 +141,28 @@ export class BulletSystem {
     });
   }
 
-  updateEnemyBullets(time: number, player: Phaser.Physics.Arcade.Sprite) {
+  updateBullets(time: number, delta: number, player: Phaser.Physics.Arcade.Sprite) {
+    this.trailTimer += delta;
+    const emitTrail = this.trailTimer >= 42;
+    if (emitTrail) this.trailTimer = 0;
+
+    if (emitTrail) {
+      for (const obj of this.playerBullets.getChildren()) {
+        const b = obj as Phaser.Physics.Arcade.Sprite;
+        if (!b.active) continue;
+        const c = (b.getData('trailColor') as number) || 0x38bdf8;
+        this.vfx.bulletTrail(b.x, b.y, c, b.texture.key === 'skill_orb' ? 18 : 11);
+      }
+    }
+
     for (const obj of this.enemyBullets.getChildren()) {
       const b = obj as Phaser.Physics.Arcade.Sprite;
       if (!b.active) continue;
+
+      if (emitTrail) {
+        const c = (b.getData('trailColor') as number) || 0xf43f5e;
+        this.vfx.bulletTrail(b.x, b.y, c, b.texture.key.includes('boss') ? 16 : 10);
+      }
 
       if (b.getData('homing') && time - (b.getData('bornAt') as number) < 950) {
         const body = b.body as Phaser.Physics.Arcade.Body;
@@ -188,22 +212,12 @@ export class BulletSystem {
     } else if (pattern === 1) {
       info.fireTimer = 950;
       const orbCount = enraged ? 8 : 6;
-      this.vfx.muzzleFlash(boss.x, boss.y, 0xe11d48, 30);
+      this.vfx.muzzleFlash(boss.x, boss.y, 0xe11d48, 34);
       for (let i = 0; i < orbCount; i++) {
         const a = angleToPlayer + (Math.PI * 2 * i) / orbCount;
         const orb = this.spawnEnemyBullet(boss.x, boss.y, a, 165, 'bullet_boss');
         if (orb) {
-          this.scene.time.delayedCall(620, () => {
-            if (!orb.active || this.callbacks.isGameOver()) return;
-            const ox = orb.x;
-            const oy = orb.y;
-            this.vfx.burstSparks(ox, oy, 0xfb7185, 6, 0.8);
-            orb.destroy();
-            for (let p = 0; p < 5; p++) {
-              const pa = a + (Math.PI * 2 * p) / 5;
-              this.spawnEnemyBullet(ox, oy, pa, enraged ? 225 : 190, 'bullet_boss_petal');
-            }
-          });
+          this.timeCallSplit(orb, a, enraged);
         }
       }
       info.bossPatternTicks = ticks + 1;
@@ -235,6 +249,21 @@ export class BulletSystem {
       info.bossPattern = 0;
       info.bossPatternTicks = 0;
     }
+  }
+
+  private timeCallSplit(orb: Phaser.Physics.Arcade.Sprite, baseAngle: number, enraged: boolean) {
+    this.scene.time.delayedCall(620, () => {
+      if (!orb.active || this.callbacks.isGameOver()) return;
+      const ox = orb.x;
+      const oy = orb.y;
+      this.vfx.burstSparks(ox, oy, 0xfb7185, 8, 0.9);
+      this.vfx.shockwaveRing(ox, oy, 0xe879f9, 22, 180, 2);
+      orb.destroy();
+      for (let p = 0; p < 5; p++) {
+        const pa = baseAngle + (Math.PI * 2 * p) / 5;
+        this.spawnEnemyBullet(ox, oy, pa, enraged ? 225 : 190, 'bullet_boss_petal');
+      }
+    });
   }
 
   private checkLaserHitPlayer(
